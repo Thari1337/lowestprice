@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/SteamClientHomebrew/Millennium/main/src/sys/plugin-schema.json",
+  "name": "LowestPrice",
+  "common_name": "Lowest Price",
+  "description": "Shows a game's lowest historical price (via IsThereAnyDeal) on Steam store pages and your wishlist",
+  "version": "1.0.0",
+  "backendType": "lua"
+}
