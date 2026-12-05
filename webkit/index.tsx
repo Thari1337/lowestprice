@@ -44,16 +44,28 @@ const CSS = `
 #${PRODUCT_ID} .lowestprice-meta { color: #8f98a0; }
 #${PRODUCT_ID} .lowestprice-source { float: right; color: #556772; font-size: 11px; line-height: 18px; }
 .${LABEL_CLASS} {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 14px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0 2px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-left: 2px solid #67c1f5;
+  font-size: 12px;
+  line-height: 16px;
   color: #8f98a0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.${LABEL_CLASS} .lowestprice-price { color: #a4d007; }
+.${LABEL_CLASS} .lowestprice-tag { color: #c6d4df; text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; }
+.${LABEL_CLASS} .lowestprice-price { color: #a4d007; font-weight: bold; }
+.${LABEL_CLASS} .lowestprice-meta { overflow: hidden; text-overflow: ellipsis; }
 `;
 
 function injectStyles(): void {
@@ -191,29 +203,52 @@ function isTitleLink(anchor: HTMLAnchorElement): boolean {
   return (anchor.textContent ?? '').trim().length > 0;
 }
 
+function span(className: string, text: string): HTMLSpanElement {
+  const el = document.createElement('span');
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
 function fillLabel(label: HTMLElement, low: Low | false): void {
   label.textContent = '';
+  label.title = 'Lowest historical price via IsThereAnyDeal';
+  label.appendChild(span('lowestprice-tag', 'Lowest'));
   if (low === false) {
-    label.textContent = 'Lowest: no data';
+    label.appendChild(span('lowestprice-meta', 'no price history'));
     return;
   }
-  label.appendChild(document.createTextNode('Lowest: '));
-  const price = document.createElement('span');
-  price.className = 'lowestprice-price';
-  price.textContent = formatPrice(low);
-  label.appendChild(price);
+  label.appendChild(span('lowestprice-price', formatPrice(low)));
   const details = describe(low);
-  if (details) label.appendChild(document.createTextNode(` (${details})`));
-  label.title = 'Lowest historical price via IsThereAnyDeal';
+  if (details) label.appendChild(span('lowestprice-meta', details));
+}
+
+// The title link usually sits in a horizontal row (title ... "Added on" / remove).
+// Put the label on its own line right below that row instead of inside it.
+function labelAnchorPoint(anchor: HTMLElement): HTMLElement {
+  let el: HTMLElement = anchor;
+  for (let depth = 0; depth < 4 && el.parentElement && el.parentElement !== document.body; depth++) {
+    const parent = el.parentElement;
+    const style = getComputedStyle(parent);
+    const isRow = style.display.includes('flex') && !style.flexDirection.startsWith('column');
+    if (isRow && parent.children.length > 1) return parent;
+    el = parent;
+  }
+  return anchor;
+}
+
+function labelledAppId(label: HTMLElement): string | null {
+  const prev = label.previousElementSibling as HTMLElement | null;
+  if (!prev) return null;
+  const link = prev.matches('a[href*="/app/"]') ? prev : prev.querySelector('a[href*="/app/"]');
+  const id = link ? appIdFromHref(link.getAttribute('href')) : null;
+  return id === null ? null : String(id);
 }
 
 function scanWishlist(): void {
   // Drop labels whose row was recycled for another game
   document.querySelectorAll<HTMLElement>(`.${LABEL_CLASS}`).forEach((label) => {
-    const prev = label.previousElementSibling as HTMLAnchorElement | null;
-    if (!prev || prev.tagName !== 'A' || String(appIdFromHref(prev.getAttribute('href'))) !== label.dataset.app) {
-      label.remove();
-    }
+    if (labelledAppId(label) !== label.dataset.app) label.remove();
   });
 
   const labelled = new Set<string>();
@@ -234,7 +269,7 @@ function scanWishlist(): void {
     label.className = LABEL_CLASS;
     label.dataset.app = String(appId);
     fillLabel(label, low);
-    anchor.insertAdjacentElement('afterend', label);
+    labelAnchorPoint(anchor).insertAdjacentElement('afterend', label);
     labelled.add(String(appId));
   });
 
