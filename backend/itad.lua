@@ -2,8 +2,9 @@
     IsThereAnyDeal API v2 client (https://docs.isthereanydeal.com/)
 
     - POST /lookup/id/shop/61/v1      body: ["app/730", ...]  -> { "app/730": "<uuid>" | null }
-    - POST /games/historylow/v1?country=XX  body: ["<uuid>", ...] (max 200)
-        -> [ { id, low = { shop = {id, name}, price = {amount, currency}, cut, timestamp } } ]
+    - POST /games/storelow/v2?country=XX  body: ["<uuid>", ...] (max 200)
+        -> [ { id, lows = [ { shop = {id, name}, price = {amount, currency}, cut, timestamp } ] } ]
+    - GET  /service/shops/v1?country=XX  -> [ { id, title, ... } ]
 ]]
 
 local http = require("http")
@@ -76,36 +77,71 @@ function M.lookup_ids(api_key, app_ids)
     return result, nil
 end
 
--- gids: list of uuid strings. Returns map gid -> low record or false (no recorded low).
-function M.history_lows(api_key, country, gids)
+-- Historical low per store, so the shop filter can be applied locally without refetching.
+-- gids: list of uuid strings. Returns map gid -> list of
+--   { s = shop id, n = shop name, a = amount, c = currency, cut = percent, ts = timestamp }
+-- (empty list when ITAD has no price history for the game).
+function M.store_lows(api_key, country, gids)
     local result = {}
     for i = 1, #gids, M.BATCH_SIZE do
         local body = {}
         for j = i, math.min(i + M.BATCH_SIZE - 1, #gids) do
             body[#body + 1] = gids[j]
-            result[gids[j]] = false
+            result[gids[j]] = {}
         end
 
         local query = "key=" .. url_encode(api_key) .. "&country=" .. url_encode(country)
-        local data, err = post_json("/games/historylow/v1", query, body)
+        local data, err = post_json("/games/storelow/v2", query, body)
         if not data then
             return nil, err
         end
 
         for _, entry in ipairs(data) do
-            local low = type(entry) == "table" and entry.low
-            if type(entry.id) == "string" and type(low) == "table" and type(low.price) == "table" and type(low.price.amount) == "number" then
-                result[entry.id] = {
-                    amount = low.price.amount,
-                    currency = type(low.price.currency) == "string" and low.price.currency or "",
-                    shop = (type(low.shop) == "table" and type(low.shop.name) == "string") and low.shop.name or "",
-                    cut = type(low.cut) == "number" and low.cut or nil,
-                    timestamp = type(low.timestamp) == "string" and low.timestamp or "",
-                }
+            if type(entry) == "table" and type(entry.id) == "string" and type(entry.lows) == "table" then
+                local stores = {}
+                for _, low in ipairs(entry.lows) do
+                    if type(low) == "table" and type(low.shop) == "table" and type(low.shop.id) == "number"
+                        and type(low.price) == "table" and type(low.price.amount) == "number" then
+                        stores[#stores + 1] = {
+                            s = low.shop.id,
+                            n = type(low.shop.name) == "string" and low.shop.name or "",
+                            a = low.price.amount,
+                            c = type(low.price.currency) == "string" and low.price.currency or "",
+                            cut = type(low.cut) == "number" and low.cut or nil,
+                            ts = type(low.timestamp) == "string" and low.timestamp or "",
+                        }
+                    end
+                end
+                result[entry.id] = stores
             end
         end
     end
     return result, nil
+end
+
+-- Active shops for a country: list of { id, title }, sorted by title. No API key needed.
+function M.shops(country)
+    local response, err = http.get(M.BASE_URL .. "/service/shops/v1?country=" .. url_encode(country), { timeout = M.TIMEOUT })
+    if not response then
+        return nil, "network"
+    end
+    if response.status ~= 200 then
+        return nil, "HTTP " .. tostring(response.status)
+    end
+    local ok, data = pcall(json.decode, response.body)
+    if not ok or type(data) ~= "table" then
+        return nil, "invalid_response"
+    end
+    local list = {}
+    for _, shop in ipairs(data) do
+        if type(shop) == "table" and type(shop.id) == "number" and type(shop.title) == "string" then
+            list[#list + 1] = { id = shop.id, title = shop.title }
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.title:lower() < b.title:lower()
+    end)
+    return list, nil
 end
 
 return M

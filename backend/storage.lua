@@ -12,6 +12,8 @@ local M = {}
 M.DEFAULT_SETTINGS = {
     apiKey = "",
     country = "US",
+    includedShops = {}, -- ITAD shop ids that count; empty = all shops
+    excludedShops = {}, -- legacy (pre allow-list); only read so the settings page can convert it
 }
 
 -- Resolve the plugin root from this file's location (<root>/backend/storage.lua)

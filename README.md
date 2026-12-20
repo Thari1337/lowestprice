@@ -7,7 +7,7 @@ A [Millennium](https://steambrew.app/) plugin for Steam that shows a game's lowe
 - **Store pages** – above the "Buy" box you'll see the lowest price the game has ever sold for, when it was, and in which store.
 - **Wishlist** – each game on your wishlist gets a small "Lowest: …" line under its title.
 
-Price history comes from [IsThereAnyDeal](https://isthereanydeal.com/) and covers Steam and many other stores.
+Price history comes from [IsThereAnyDeal](https://isthereanydeal.com/) and covers Steam and many other stores. In the settings you can choose which shops count, for example only Steam, or everything except a store you never buy from.
 
 ## Setup
 

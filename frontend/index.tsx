@@ -6,6 +6,42 @@ import { useEffect, useState } from 'react';
 const GetSettings = callable<[], string>('GetSettings');
 const SaveSettings = callable<[{ settings_json: string }], string>('SaveSettings');
 const GetLows = callable<[{ app_ids: string }], string>('GetLows');
+const GetShops = callable<[{ country: string }], string>('GetShops');
+
+const STEAM_SHOP_ID = 61;
+
+interface Shop {
+  id: number;
+  title: string;
+}
+
+function toIdList(value: unknown): number[] {
+  return Array.isArray(value) ? value.filter((v): v is number => typeof v === 'number') : [];
+}
+
+function chipStyle(enabled: boolean): Record<string, string | number> {
+  return {
+    padding: '4px 10px',
+    fontSize: '13px',
+    borderRadius: '12px',
+    cursor: 'pointer',
+    border: `1px solid ${enabled ? ACCENT : '#3d4450'}`,
+    background: enabled ? 'rgba(103, 193, 245, 0.18)' : 'transparent',
+    color: enabled ? '#ffffff' : '#6b7480',
+    textDecoration: enabled ? 'none' : 'line-through',
+    transition: 'background 0.15s, color 0.15s',
+  };
+}
+
+const linkButtonStyle = {
+  padding: '4px 10px',
+  fontSize: '13px',
+  border: '1px solid #3d4450',
+  borderRadius: '4px',
+  background: '#1a1f27',
+  color: '#c6d4df',
+  cursor: 'pointer',
+};
 
 const LOG_PREFIX = '[LowestPrice]';
 const ACCENT = '#67c1f5';
@@ -67,6 +103,11 @@ function SettingsPanel() {
   const [country, setCountry] = useState('US');
   const [status, setStatus] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Allow-list of shop ids; null = all shops count
+  const [included, setIncluded] = useState<Set<number> | null>(null);
+  const [legacyExcluded, setLegacyExcluded] = useState<number[]>([]);
+  const [shops, setShops] = useState<Shop[] | null>(null);
+  const [shopsError, setShopsError] = useState<string | null>(null);
 
   useEffect(() => {
     GetSettings()
@@ -74,15 +115,71 @@ function SettingsPanel() {
         const s = JSON.parse(json);
         setApiKey(s.apiKey ?? '');
         setCountry(s.country ?? 'US');
+        const allow = toIdList(s.includedShops);
+        if (allow.length > 0) setIncluded(new Set(allow));
+        else setLegacyExcluded(toIdList(s.excludedShops));
       })
       .catch((e) => console.error(LOG_PREFIX, 'Failed to load settings', e));
   }, []);
 
+  // Convert a filter saved by the older block-list version into the allow-list
+  useEffect(() => {
+    if (!shops || legacyExcluded.length === 0) return;
+    const blocked = new Set(legacyExcluded);
+    setIncluded(new Set(shops.map((s) => s.id).filter((id) => !blocked.has(id))));
+    setLegacyExcluded([]);
+    setStatus({ text: 'Your shop filter was updated to the new format. Click Save to apply it.', ok: true });
+  }, [shops, legacyExcluded]);
+
+  // Shop list depends on the country (not every store sells everywhere)
+  useEffect(() => {
+    let cancelled = false;
+    setShops(null);
+    setShopsError(null);
+    GetShops({ country })
+      .then((json) => {
+        if (cancelled) return;
+        const result = JSON.parse(json);
+        if (result.success && Array.isArray(result.shops)) setShops(result.shops);
+        else setShopsError(describeError(result.error));
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        console.error(LOG_PREFIX, 'Failed to load shops', e);
+        setShopsError('Could not load the shop list.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [country]);
+
+  const isEnabled = (id: number) => included === null || included.has(id);
+
+  const toggleShop = (id: number) => {
+    if (!shops) return;
+    const next = new Set(included ?? shops.map((s) => s.id));
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    // Every listed shop ticked again -> back to "all shops" (also counts delisted stores)
+    setIncluded(shops.every((s) => next.has(s.id)) ? null : next);
+  };
+
+  const enableAll = () => setIncluded(null);
+  const onlySteam = () => setIncluded(new Set([STEAM_SHOP_ID]));
+  const enabledCount = shops ? shops.filter((s) => isEnabled(s.id)).length : 0;
+
   const save = async () => {
+    if (included !== null && included.size === 0) {
+      setStatus({ text: 'Turn on at least one shop.', ok: false });
+      return;
+    }
     setBusy(true);
     setStatus(null);
     try {
-      const saved = JSON.parse(await SaveSettings({ settings_json: JSON.stringify({ apiKey, country }) }));
+      const includedShops = included ? [...included] : [];
+      const saved = JSON.parse(
+        await SaveSettings({ settings_json: JSON.stringify({ apiKey, country, includedShops }) }),
+      );
       if (!saved.success) {
         setStatus({ text: describeError(saved.error), ok: false });
         return;
@@ -132,6 +229,43 @@ function SettingsPanel() {
             </option>
           ))}
         </select>
+      </div>
+
+      <div>
+        <div style={labelStyle}>Shops</div>
+        <div style={hintStyle}>
+          Only these shops count towards the lowest price. Click a shop to turn it off or on.
+          {shops && (included === null ? ' All shops count.' : ` ${enabledCount} of ${shops.length} enabled.`)}
+        </div>
+        <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+          <button type="button" style={linkButtonStyle} onClick={enableAll}>
+            All shops
+          </button>
+          <button type="button" style={linkButtonStyle} onClick={onlySteam} disabled={!shops}>
+            Only Steam
+          </button>
+        </div>
+        {shopsError && <div style={{ fontSize: '13px', color: '#ff7b7b' }}>{shopsError}</div>}
+        {!shops && !shopsError && <div style={hintStyle}>Loading shops…</div>}
+        {shops && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {shops.map((shop) => {
+              const enabled = isEnabled(shop.id);
+              return (
+                <button
+                  key={shop.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={enabled}
+                  style={chipStyle(enabled)}
+                  onClick={() => toggleShop(shop.id)}
+                >
+                  {shop.title}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
